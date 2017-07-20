@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "gpii-binder": "1.0.2",
-    "gpii-express": "1.0.7",
+    "gpii-express": "1.0.8",
     "handlebars": "4.0.6",
     "infusion": "3.0.0-dev.20170322T234120Z.278de35",
     "marked": "0.3.6",
