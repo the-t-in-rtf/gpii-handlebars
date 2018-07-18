@@ -20,17 +20,14 @@ fluid.registerNamespace("gpii.handlebars.i18n");
  */
 gpii.handlebars.i18n.getAllLocalesFromHeader = function (header) {
     var acceptedLanguages = [];
-    if (header === undefined) {
-        acceptedLanguages.push("*");
-    }
-    else if (typeof header === "string") {
+    if (typeof header === "string") {
         var localeSegments = header.trim().split(/ *, */);
         var segmentsAsObjects = [];
-        fluid.each(localeSegments, function (localeSegment) {
+        localeSegments.forEach(function (localeSegment) {
             var subSegments = localeSegment.split(";q=");
             var segmentDef = {
                 locale: subSegments[0],
-                q: subSegments.length > 1 ? subSegments[1] : 1
+                q: subSegments.length > 1 ? parseInt(subSegments[1], 10) : 1
             };
             segmentsAsObjects.push(segmentDef);
         });
@@ -38,6 +35,9 @@ gpii.handlebars.i18n.getAllLocalesFromHeader = function (header) {
         segmentsAsObjects.map(function (entry) {
             acceptedLanguages.push(entry.locale);
         });
+    }
+    else {
+        acceptedLanguages.push("*");
     }
     return acceptedLanguages.map(function (entry) { return entry.toLowerCase().replace("-", "_");});
 };
@@ -52,15 +52,7 @@ gpii.handlebars.i18n.getAllLocalesFromHeader = function (header) {
  *
  */
 gpii.handlebars.i18n.sortByQScore = function (a, b) {
-    if (a.q === b.q) {
-        return 0;
-    }
-    else if (a.q > b.q) {
-        return -1;
-    }
-    else {
-        return 1;
-    }
+    return b.q - a.q;
 };
 
 /**
@@ -77,14 +69,7 @@ gpii.handlebars.i18n.deriveMessageBundleFromHeader = function (header, messageBu
     var localesAndLanguages = gpii.handlebars.i18n.languagesAndLocalesFromMessageBundle(messageBundles, defaultLocale);
     var allLocalesFromHeader = gpii.handlebars.i18n.getAllLocalesFromHeader(header);
 
-    var inheritedMatchingLanguage = fluid.find(allLocalesFromHeader, function (candidateLocale) {
-        var language = gpii.handlebars.i18n.languageFromLocale(candidateLocale);
-        if (language && localesAndLanguages.indexOf(language) !== -1) {
-            return language;
-        }
-    });
-
-    var directMatchingLocaleOrLanguage = fluid.find(allLocalesFromHeader, function (candidateLocale) {
+    var preferredLanguageOrLocale = fluid.find(allLocalesFromHeader, function (candidateLocale) {
         if (candidateLocale === "*") {
             return defaultLocale;
         }
@@ -93,7 +78,6 @@ gpii.handlebars.i18n.deriveMessageBundleFromHeader = function (header, messageBu
         }
     });
 
-    var preferredLanguageOrLocale = directMatchingLocaleOrLanguage || inheritedMatchingLanguage || defaultLocale;
     return gpii.handlebars.i18n.deriveMessageBundle(preferredLanguageOrLocale, messageBundles, defaultLocale);
 };
 
@@ -102,9 +86,10 @@ gpii.handlebars.i18n.deriveMessageBundleFromHeader = function (header, messageBu
  * Derive a single message bundle from all available languages and locales, based on the `Accept-Language` headers
  * passed as part of `request`.  Returns a combination of all messages found matching the following:
  *
- * 1. The user's locale.
- * 2. The user's language.
+ * 1. The user's locale, if different than the default.
+ * 2. The user's language, if different than the default.
  * 3. The default locale.
+ * 4. The default language.
  *
  * @param {String} preferredLocale - The locale to use.
  * @param {Object} messageBundles - The full set of all message bundles available, keyed by locale or language.
@@ -114,28 +99,31 @@ gpii.handlebars.i18n.deriveMessageBundleFromHeader = function (header, messageBu
  */
 gpii.handlebars.i18n.deriveMessageBundle = function (preferredLocale, messageBundles, defaultLocale) {
     defaultLocale = defaultLocale || "en_us";
-    preferredLocale = preferredLocale || defaultLocale;
 
-    var defaultMessages = fluid.get(messageBundles, defaultLocale);
+    var messagesToMerge = [];
 
-    var languageMessages = {};
-    // Look up any messages inherited from the language portion of the locale, and use those instead of the defaults.
-    var preferredLanguage = gpii.handlebars.i18n.languageFromLocale(preferredLocale);
-    if (preferredLanguage && fluid.get(messageBundles, preferredLanguage)) {
-        languageMessages = messageBundles[preferredLanguage];
+    var defaultLanguage = gpii.handlebars.i18n.languageFromLocale(defaultLocale);
+    if (defaultLanguage && fluid.get(messageBundles, defaultLanguage)) {
+        messagesToMerge.push(fluid.get(messageBundles, defaultLanguage));
     }
 
-    var combinedMessageBundle = fluid.copy(languageMessages);
+    messagesToMerge.push(fluid.get(messageBundles, defaultLocale));
 
-    // The default locale wins out over messages inherited from the underlying language.
-    if (preferredLocale === defaultLocale) {
-        combinedMessageBundle = fluid.merge({}, combinedMessageBundle, defaultMessages);
-    }
-    // If we are not using the default locale and there are messages for our locale, those win over anything we've collected so far.
-    else if (fluid.get(messageBundles, preferredLocale)) {
-        combinedMessageBundle = fluid.merge({}, defaultMessages, combinedMessageBundle, messageBundles[preferredLocale]);
+    if (preferredLocale) {
+        // Look up any messages inherited from the language portion of the locale, and use those instead of the defaults.
+        var preferredLanguage = gpii.handlebars.i18n.languageFromLocale(preferredLocale);
+        if (preferredLanguage && preferredLanguage !== defaultLanguage && fluid.get(messageBundles, preferredLanguage)) {
+            messagesToMerge.push(messageBundles[preferredLanguage]);
+        }
+
+        // The default locale wins out over messages inherited from the underlying language, i.e. it should be later in the merge.
+        if (preferredLocale !== defaultLocale && preferredLocale !== preferredLanguage && fluid.get(messageBundles, preferredLocale)) {
+            messagesToMerge.push(messageBundles[preferredLocale]);
+        }
     }
 
+    var combinedMessageBundle = {};
+    fluid.extend.apply(null, [true, combinedMessageBundle].concat(messagesToMerge));
     return combinedMessageBundle;
 };
 
@@ -164,7 +152,7 @@ gpii.handlebars.i18n.sortByDescendingLength = function (a, b) {
  */
 gpii.handlebars.i18n.languagesAndLocalesFromMessageBundle = function (messageBundle, defaultLocale) {
     var rawKeys = Object.keys(messageBundle);
-    rawKeys.sort(gpii.handlebars.inlineMessageBundlingMiddleware.request.sortByDescendingLength);
+    rawKeys.sort(gpii.handlebars.i18n.sortByDescendingLength);
 
     // Always make sure the default locale is first so that wildcard matching (or the lack of headers results in using the default locale.
     return [defaultLocale].concat(rawKeys);
@@ -185,4 +173,3 @@ gpii.handlebars.i18n.languageFromLocale = function (localeString) {
     }
     return undefined;
 };
-
